@@ -1,0 +1,68 @@
+import type { OrcaBot } from './botRoster.ts'
+// Web builds keep using the same-origin Vite bridge. Orca runs this page in
+// an isolated frame. Its worker is the only way to reach a local dashboard.
+interface Frame {
+  storage: { get(key: string): Promise<unknown>; set(key: string, value: string): Promise<void> }
+  plugin: {
+    request(
+      name: 'edict' | 'dynasty.roster',
+      input: unknown,
+      options: { timeoutMs: number },
+    ): Promise<unknown>
+  }
+}
+const frame = (globalThis as typeof globalThis & { orca?: Frame }).orca
+export const inOrca = Boolean(frame?.plugin && frame.storage)
+export const connection = { port: 7891, token: '' }
+const cache = new Map<string, string>()
+const keys = ['dynasty.sim.v2', 'dynasty.mode', 'dynasty.port', 'dynasty.draft']
+export async function readPreferences() {
+  await Promise.all(
+    keys.map(async (key) => {
+      const value = frame ? await frame.storage.get(key) : localStorage.getItem(key)
+      if (typeof value === 'string') cache.set(key, value)
+    }),
+  )
+  connection.port = Number(cache.get('dynasty.port') || 7891)
+}
+export function preference(key: string) {
+  return cache.get(key)
+}
+let pending = Promise.resolve()
+export function remember(key: string, value: string) {
+  if (cache.get(key) === value) return
+  cache.set(key, value)
+  if (!frame) {
+    localStorage.setItem(key, value)
+    return
+  }
+  pending = pending
+    .then(() => frame.storage.set(key, value))
+    .catch(() => {
+      window.dispatchEvent(new Event('dynasty-storage-error'))
+    })
+}
+export async function requestPanel(route: string, body?: object) {
+  if (!frame) throw new Error('需在 Orca 中打开此面板')
+  let result: unknown
+  try {
+    result = await frame.plugin.request(
+      'edict',
+      { route, ...connection, ...(body ? { body } : {}) },
+      { timeoutMs: 13000 },
+    )
+  } catch {
+    throw new Error(body ? '传旨未收到确认，请先核对圣旨簿' : '无法连接插件进程，请在 Orca 检查插件状态')
+  }
+  if (!result || typeof result !== 'object') throw new Error('Edict 返回了无效数据')
+  const data = result as Record<string, unknown>
+  if (data.ok === false) throw new Error(String(data.error || 'Edict 未就绪'))
+  return data
+}
+
+export async function listLocalBots(): Promise<OrcaBot[]> {
+  if (!frame) throw new Error('需要 Orca 面板')
+  const result = await frame.plugin.request('dynasty.roster', {}, { timeoutMs: 12000 })
+  if (!Array.isArray(result)) throw new Error('无法核对角色')
+  return result
+}
