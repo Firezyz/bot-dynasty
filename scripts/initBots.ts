@@ -30,11 +30,11 @@ function report() {
   return rows
 }
 
-function offerMissing() {
+function offerMissing(rows: ReturnType<typeof inspectBots>) {
   const offered = new Set<string>(
     existsSync(offersFile) ? JSON.parse(readFileSync(offersFile, 'utf8')) : [],
   )
-  for (const role of inspectBots()) {
+  for (const role of rows) {
     if (role.state !== 'missing') continue
     if (offered.has(role.id) && !options.includes('--retry-offers')) {
       console.log(role.name + ' 已提议，等待在 Orca 中接受')
@@ -57,10 +57,19 @@ function offerMissing() {
   }
 }
 
-let rows = report()
-if (!check && rows.some((r) => r.state === 'missing')) {
-  if (options.includes('--offer')) offerMissing()
-  else console.log('从 Orca Bot 聊天中运行 npm run bots:init -- --offer 可按名单申请创建。')
-  rows = report()
+try {
+  let rows = report()
+  if (!check && rows.some((r) => r.state === 'missing')) {
+    if (options.includes('--offer')) {
+      offerMissing(rows)
+      rows = report()
+    } else console.log('从 Orca Bot 聊天中运行 npm run bots:init -- --offer 可按名单申请创建。')
+  }
+  if (rows.some((r) => r.state !== 'ready')) process.exitCode = 1
+} catch (error) {
+  console.error(error instanceof Error ? error.message : '无法核对角色')
+  console.error(
+    '请检查 Orca 和本机 CLI。创建申请只能从现有 Bot 聊天中发起。详见 docs/bot-initialization.md。',
+  )
+  process.exitCode = 2
 }
-if (rows.some((r) => r.state !== 'ready')) process.exitCode = 1

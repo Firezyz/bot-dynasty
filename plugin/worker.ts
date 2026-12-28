@@ -1,13 +1,11 @@
+import { courtService, object, summarizeRoster } from './flow.ts'
+export { summarizeRoster } from './flow.ts'
 import { execFile } from 'node:child_process'
 import type { OrcaWorkerApi } from 'orca/worker'
 
 const readRoutes = new Set(['live-status', 'agents-status'])
 const writeRoutes = new Set(['create-task', 'task-action', 'review-action'])
 const invalid = { ok: false, error: '传旨请求格式有误' }
-
-function object(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function payload(route: string, body: unknown) {
   if (!object(body)) return
@@ -124,74 +122,48 @@ export async function requestEdict(input: unknown, signal: AbortSignal) {
     }
   }
 }
-// Only the twelve court roles are visible in the panel. Exclude other hosts
-// and keep bot descriptions and unrelated account details in the worker.
-const roles = new Set([
-  '苏培盛',
-  '太子',
-  '中书省',
-  '门下省',
-  '尚书省',
-  '吏部',
-  '户部',
-  '礼部',
-  '兵部',
-  '刑部',
-  '工部',
-  '钦天监',
-])
-export function summarizeRoster(response: unknown) {
-  if (
-    !object(response) ||
-    response.ok !== true ||
-    !object(response.result) ||
-    !Array.isArray(response.result.bots)
-  )
-    throw new Error('无法读取 Orca Bot 名单')
-  return response.result.bots.filter(object).flatMap((bot) => {
-    const { id, name, on, onClient, specialty, agent, paused } = bot
-    if (typeof id !== 'string' || typeof name !== 'string' || on || onClient || !roles.has(name))
-      return []
-    const marker =
-      typeof specialty === 'string' ? specialty.match(/^Bot Dynasty · [^。]{1,20}。/u)?.[0] : ''
-    return [
-      {
-        id,
-        name,
-        agent: typeof agent === 'string' ? agent : '',
-        paused: paused === true,
-        specialty: marker || '',
-      },
-    ]
-  })
-}
 
-function readRoster(signal: AbortSignal) {
-  const command =
-    process.env.ORCA_CLI_COMMAND ||
-    (process.platform === 'darwin'
-      ? '/Applications/Orca.app/Contents/Resources/bin/orca'
-      : process.platform === 'linux'
-        ? 'orca-ide'
-        : 'orca')
-  return new Promise<ReturnType<typeof summarizeRoster>>((resolve, reject) => {
+const command =
+  process.env.ORCA_CLI_COMMAND ||
+  (process.platform === 'darwin'
+    ? '/Applications/Orca.app/Contents/Resources/bin/orca'
+    : process.platform === 'linux'
+      ? 'orca-ide'
+      : 'orca')
+async function cli(args: string[], signal?: AbortSignal): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
     execFile(
       command,
-      ['bot', 'list', '--json'],
-      { encoding: 'utf8', signal, timeout: 10000, maxBuffer: 12 * 1024 * 1024 },
+      [...args, '--environment', 'local', '--json'],
+      { encoding: 'utf8', timeout: 10000, signal, maxBuffer: 12 * 1024 * 1024 },
       (error, stdout) => {
-        if (error) return reject(new Error('无法运行 Orca CLI'))
         try {
-          resolve(summarizeRoster(JSON.parse(stdout)))
-        } catch {
-          reject(new Error('无法读取 Orca Bot 名单'))
-        }
+          const data: unknown = JSON.parse(stdout)
+          if (
+            object(data) &&
+            object(data.result) &&
+            (data.ok === true || data.result.status === 'timed_out') &&
+            (!error || args[1] === 'wait')
+          )
+            return resolve(data.result)
+        } catch {}
+        reject(Error('Orca CLI 请求失败'))
       },
     )
   })
 }
-
+async function readRoster(signal?: AbortSignal) {
+  return summarizeRoster({ ok: true, result: await cli(['bot', 'list'], signal) })
+}
+let service: ReturnType<typeof courtService> | undefined
 export default function activate(orca: OrcaWorkerApi) {
+  const court = courtService(orca.storage, cli, readRoster, (message) => orca.log(message))
+  service = court
+  orca.panels.handle('dynasty.orders', (input) => court.request(input))
   orca.panels.handle('dynasty.roster', (_input, { signal }) => readRoster(signal))
   orca.panels.handle('edict', (input, { signal }) => requestEdict(input, signal))
+  court.start()
+}
+export async function deactivate() {
+  await service?.stop()
 }

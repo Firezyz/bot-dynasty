@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { preference, remember } from './host.ts'
+import { listLocalBots, orders, inOrca, preference, remember } from './host.ts'
 import { advance, initialTasks, intervene, issue } from './court.ts'
 import type { Action, Agent, Task } from './court.ts'
+import { planRoster } from './botRoster.ts'
 import { routeEdict } from './steward.ts'
 import { command, dispatch, fetchAgents, fetchTasks } from './edict.ts'
 
@@ -19,7 +20,15 @@ function restore(): Task[] {
   return initialTasks()
 }
 export function useCourt() {
-  const [live, setLive] = useState(() => preference('dynasty.mode') === 'live')
+  const [mode, setMode] = useState(() =>
+    preference('dynasty.mode') === 'live'
+      ? 'live'
+      : inOrca && preference('dynasty.mode') === 'bots'
+        ? 'bots'
+        : 'demo',
+  )
+  const bots = mode === 'bots'
+  const live = mode !== 'demo'
   const [demo, setDemo] = useState(restore)
   const [remote, setRemote] = useState<Task[]>([])
   const [agents, setAgents] = useState<Agent[]>([])
@@ -51,7 +60,12 @@ export function useCourt() {
       agentsTimer: number
     async function sync() {
       try {
-        const data = await fetchTasks()
+        let data: Task[]
+        if (bots) {
+          const result = await orders({ op: 'list' })
+          if (!('tasks' in result) || !Array.isArray(result.tasks)) throw Error('本机圣旨簿无法读取')
+          data = result.tasks
+        } else data = await fetchTasks()
         if (!ended) {
           setRemote(data)
           setSynced(true)
@@ -64,10 +78,20 @@ export function useCourt() {
           setSynced(false)
         }
       }
-      if (!ended) timer = window.setTimeout(sync, 3000)
+      if (!ended) timer = window.setTimeout(sync, bots ? 1500 : 3000)
     }
     async function updateAgents() {
-      const data = await fetchAgents().catch(() => [])
+      const data = bots
+        ? await listLocalBots()
+            .then((list) =>
+              planRoster(list).map((row) => ({
+                id: row.id,
+                status:
+                  row.state === 'ready' ? 'idle' : row.state === 'paused' ? 'offline' : 'unconfigured',
+              })),
+            )
+            .catch(() => [])
+        : await fetchAgents().catch(() => [])
       if (!ended) {
         setAgents(data)
         agentsTimer = window.setTimeout(updateAgents, 15000)
@@ -80,16 +104,16 @@ export function useCourt() {
       clearTimeout(timer)
       clearTimeout(agentsTimer)
     }
-  }, [live, revision])
-  function switchMode(enabled: boolean) {
-    if (enabled === live || lock.current) return
-    remember('dynasty.mode', enabled ? 'live' : 'demo')
+  }, [live, bots, revision])
+  function switchMode(enabled: 'demo' | 'live' | 'bots') {
+    if (enabled === mode || lock.current) return
+    remember('dynasty.mode', enabled)
     setSynced(false)
     setError('')
     setRemote([])
     setAgents([])
     setPending('')
-    setLive(enabled)
+    setMode(enabled)
   }
   function reconnect() {
     if (!live) return
@@ -106,6 +130,13 @@ export function useCourt() {
       setDemo((list) => [t, ...list])
       return t.id
     }
+    if (bots) {
+      const result = await orders({ op: 'issue', title, dept: targetDept })
+      if (!('id' in result) || typeof result.id !== 'string') throw Error('请核对圣旨簿')
+      setPending(result.id)
+      refresh((n) => n + 1)
+      return result.id
+    }
     const { department, reason } = routeEdict(title, targetDept)
     const id = await dispatch(title, department, reason)
     setPending(id)
@@ -117,7 +148,9 @@ export function useCourt() {
       setDemo((list) => list.map((t) => (t.id === id ? intervene(t, action, note) : t)))
       return
     }
-    await command(id, action, note)
+    if (bots)
+      await orders({ op: 'act', id, action, note, version: remote.find((t) => t.id === id)?.updatedAt })
+    else await command(id, action, note)
     refresh((n) => n + 1)
   }
   async function run(operation: () => Promise<void>, notify: (message: string) => void) {
@@ -135,6 +168,7 @@ export function useCourt() {
   }
   return {
     live,
+    bots,
     tasks: live ? remote : demo,
     agents,
     switchMode,

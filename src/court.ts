@@ -1,18 +1,6 @@
 import { routeEdict } from './steward.ts'
-export const officials = [
-  ['taizi', '太子', '储君', '接旨分拣，提炼任务要点', '接旨'],
-  ['zhongshu', '中书省', '中书令', '规划方案，拆分执行步骤', '拟策'],
-  ['menxia', '门下省', '侍中', '审议方案，准奏或封驳', '审议'],
-  ['shangshu', '尚书省', '尚书令', '派发任务，汇总六部成果', '调度'],
-  ['libu_hr', '吏部', '吏部尚书', '官员管理、分工与考核', '考核'],
-  ['hubu', '户部', '户部尚书', '数据分析、预算与统计', '核算'],
-  ['libu', '礼部', '礼部尚书', '文案、文档与对外沟通', '撰写'],
-  ['bingbu', '兵部', '兵部尚书', '工程开发、代码与测试', '开发'],
-  ['xingbu', '刑部', '刑部尚书', '安全审查、合规与质量检查', '审查'],
-  ['gongbu', '工部', '工部尚书', '基础设施、部署与运维', '营造'],
-  ['zaochao', '钦天监', '朝报官', '汇集资讯，编撰每日朝报', '编报'],
-  ['supeisheng', '苏培盛', '司礼太监', '御前接旨，辨明事由，选定承办部门并传旨', '传旨'],
-] as const
+import { officials } from '../plugin/officials.ts'
+export { officials }
 export type Official = (typeof officials)[number]
 export const ministries = officials.slice(4, 10)
 export type Action = 'approve' | 'reject' | 'stop' | 'resume' | 'cancel'
@@ -34,6 +22,8 @@ export interface Task {
   templateParams?: { steward?: string; routeReason?: string }
   output?: string
   block?: string
+  retrySend?: boolean
+  veto?: boolean
   _prev_state?: string
   archived?: boolean
   todos?: { title: string; status: string }[]
@@ -46,9 +36,12 @@ export interface Agent {
 }
 export const stages: Record<string, string> = {
   Silijian: '御前接旨',
-  Taizi: '太子分拣',
+  Taizi: '弘历分拣',
   Zhongshu: '中书拟策',
   Menxia: '门下审议',
+  Examining: '门下审议',
+  Summarizing: '尚书汇总',
+  Reporting: '御前回奏',
   Assigned: '尚书派发',
   Doing: '办理中',
   Review: '待御批',
@@ -68,7 +61,7 @@ const owners: Record<string, string> = {
   Pending: '中书省',
   Done: '皇上',
 }
-export const owner = (t: Task) => owners[t.state] ?? t.org
+export const owner = (t: Task) => (t.id.startsWith('BD-') ? t.org : (owners[t.state] ?? t.org))
 export const closed = (t: Task) => ['Done', 'Cancelled'].includes(t.state)
 export const active = (t: Task) => !closed(t) && t.state !== 'Blocked'
 export const forReview = (t: Task) => ['Review', 'Menxia'].includes(t.state)

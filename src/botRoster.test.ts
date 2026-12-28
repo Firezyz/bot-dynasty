@@ -14,8 +14,8 @@ test('朝堂全部角色对应独立的 Bot，皇帝无需账号', () => {
   assert.equal(roster.length, 12)
   assert.deepEqual(new Set(roster.map((r) => r.id)), new Set(officials.map((o) => o[0])))
   assert.equal(new Set(roster.map((r) => r.name)).size, 12)
-  assert.equal(roster[0].name, '苏培盛')
-  assert.ok(roster.every((r) => String(r.name) !== '皇帝'))
+  assert.equal(roster[0].name, '总管太监 苏培盛')
+  assert.ok(roster.every((r) => r.name.startsWith(r.office + ' ') && r.name.split(' ').length === 2))
 })
 test('初始化可安全重跑，部分完成后只补缺失角色', () => {
   assert.ok(planRoster(local).every((r) => r.state === 'ready'))
@@ -36,5 +36,16 @@ test('不认领外部同名、重复、暂停和其他主机的 Bot', () => {
   assert.deepEqual(
     planned.slice(0, 4).map((r) => r.state),
     ['conflict', 'conflict', 'paused', 'missing'],
+  )
+})
+
+test('初始化文档逐人匹配实际职责，旧名不会重复创建', async () => {
+  const { readFileSync } = await import('node:fs')
+  const guide = readFileSync(new URL('../docs/bot-initialization.md', import.meta.url), 'utf8')
+  for (const row of roster)
+    assert.ok(guide.includes('| ' + row.role + ' | ' + row.name + ' | ' + row.purpose + ' |'))
+  assert.equal(
+    planRoster([{ id: 'old', name: '苏培盛', specialty: 'Bot Dynasty · 司礼太监。' }])[0].state,
+    'conflict',
   )
 })

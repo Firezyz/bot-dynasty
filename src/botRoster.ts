@@ -1,13 +1,13 @@
-import { officials } from './court.ts'
+import { officials, botName } from '../plugin/officials.ts'
 
 type RoleId = (typeof officials)[number][0]
 const responsibilities: Record<RoleId, string> = {
   supeisheng:
-    '接圣旨，尊重陛下点名。按人事归吏、财数归户、文书归礼、研发归兵、合规归刑、运维归工分派。明确主责与协办，交太子分拣，跟踪尚书省回奏。',
+    '接圣旨，尊重陛下点名。按人事归吏、财数归户、文书归礼、研发归兵、合规归刑、运维归工分派。明确主责与协办，朝报归钦天监，交弘历分拣，跟踪尚书省回奏。',
   taizi:
     '接苏培盛转来的旨意，分清问询和任务。保留原文，提炼目标、约束、交付物与验收条件，缺关键信息时请示，明确后交中书省。',
   zhongshu:
-    '据太子整理的旨意拟策。拆分步骤，写明依赖、主责部门、验证办法与风险，呈门下省。收到封驳，逐条答复并修订。',
+    '据弘历整理的旨意拟策。拆分步骤，写明依赖、主责部门、验证办法与风险，呈门下省。收到封驳，逐条答复并修订。',
   menxia:
     '独立审议中书省方案，检查目标、权限、依赖、风险及验收条件。给出准奏建议或逐项封驳理由。需御批的事项留给陛下裁决。',
   shangshu:
@@ -28,7 +28,8 @@ const responsibilities: Record<RoleId, string> = {
 export const roster = officials
   .map(([id, name, office]) => ({
     id,
-    name,
+    name: botName(name),
+    role: name,
     office,
     purpose: 'Bot Dynasty · ' + office + '。' + responsibilities[id],
   }))
@@ -45,12 +46,20 @@ export interface OrcaBot {
 }
 export function planRoster(bots: OrcaBot[]) {
   return roster.map((role) => {
-    const matches = bots.filter((bot) => !bot.on && !bot.onClient && bot.name === role.name)
+    const matches = bots.filter(
+      (bot) =>
+        !bot.on &&
+        !bot.onClient &&
+        (bot.name === role.name ||
+          (bot.name === role.role && bot.specialty?.startsWith('Bot Dynasty · '))),
+    )
     const bot = matches.length === 1 ? matches[0] : undefined
     const state: 'missing' | 'conflict' | 'paused' | 'ready' =
       matches.length === 0
         ? 'missing'
-        : !bot || !bot.specialty?.startsWith('Bot Dynasty · ' + role.office + '。')
+        : !bot ||
+            bot.name !== role.name ||
+            !bot.specialty?.startsWith('Bot Dynasty · ' + role.office + '。')
           ? 'conflict'
           : bot.paused
             ? 'paused'

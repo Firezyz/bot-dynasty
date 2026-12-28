@@ -3,8 +3,8 @@
   "icon": "icon.png",
   "id": "bot-dynasty",
   "name": "Bot Dynasty · 三省六部",
-  "version": "0.2.0",
-  "description": "御座上的三省六部。交苏培盛传旨，查看百官进度、审阅奏报。内置离线演示，可连接本机 Edict。",
+  "version": "0.3.0",
+  "description": "御座上的三省六部。交苏培盛传旨，由本机 Orca Bot 分工办理，查看进度、审阅奏报。另有演示模式和 Edict 连接。",
   "engines": {
     "orca": ">=1.4.291"
   },

@@ -5,7 +5,7 @@ interface Frame {
   storage: { get(key: string): Promise<unknown>; set(key: string, value: string): Promise<void> }
   plugin: {
     request(
-      name: 'edict' | 'dynasty.roster',
+      name: 'edict' | 'dynasty.roster' | 'dynasty.orders',
       input: unknown,
       options: { timeoutMs: number },
     ): Promise<unknown>
@@ -64,5 +64,18 @@ export async function listLocalBots(): Promise<OrcaBot[]> {
   if (!frame) throw new Error('需要 Orca 面板')
   const result = await frame.plugin.request('dynasty.roster', {}, { timeoutMs: 12000 })
   if (!Array.isArray(result)) throw new Error('无法核对角色')
+  return result
+}
+
+export async function orders(input: object) {
+  if (!frame) throw Error('仅 Orca 插件支持本机 Bot')
+  let result: unknown
+  try {
+    result = await frame.plugin.request('dynasty.orders', input, { timeoutMs: 18000 })
+  } catch {
+    throw Error('未收到本机插件确认，请核对圣旨簿和插件状态')
+  }
+  if (!result || typeof result !== 'object') throw Error('无法读取本机圣旨簿')
+  if ('error' in result) throw Error(String(result.error))
   return result
 }

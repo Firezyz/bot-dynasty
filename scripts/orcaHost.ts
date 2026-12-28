@@ -6,7 +6,7 @@ const command =
   (process.env.ORCA_DEV_REPO_ROOT ? 'orca-dev' : process.platform === 'linux' ? 'orca-ide' : 'orca')
 
 export function orca(args: string[]) {
-  const result = spawnSync(command, [...args, '--json'], {
+  const result = spawnSync(command, [...args, '--environment', 'local', '--json'], {
     encoding: 'utf8',
     timeout: 30000,
     maxBuffer: 12 * 1024 * 1024,

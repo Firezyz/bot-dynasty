@@ -26,6 +26,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { inOrca, preference, readPreferences, remember } from './host.ts'
+import { botName } from '../plugin/officials.ts'
 import { BotSetup } from './BotSetup.tsx'
 import { ConnectionSettings } from './ConnectionSettings.tsx'
 
@@ -44,8 +45,8 @@ type Court = ReturnType<typeof useCourt>
 const seats = {
   taizi: [13, 74, 18, 77, 'near prince'],
   supeisheng: [87, 74, 82, 77, 'near steward'],
-  zhongshu: [32, 62, 18, 58, 'province'],
-  menxia: [68, 62, 82, 58, 'province'],
+  zhongshu: [32, 62, 18, 56, 'province'],
+  menxia: [68, 62, 82, 56, 'province'],
   shangshu: [77.5, 58, 50, 59, 'province'],
   libu_hr: [41, 44, 20, 40, 'minister'],
   hubu: [30, 43, 37, 26, 'minister'],
@@ -66,8 +67,13 @@ function statusOf(court: Court, index: number) {
   const [id, name] = officials[index]
   const tasks = court.tasks.filter((t) => active(t) && owner(t) === name)
   const agent = court.agents.find((a) => a.id === id)
-  const status =
-    id === 'supeisheng'
+  const status = court.bots
+    ? !court.synced
+      ? 'unknown'
+      : tasks.length
+        ? 'running'
+        : (agent?.status ?? 'unknown')
+    : id === 'supeisheng'
       ? tasks.length || court.busy
         ? 'running'
         : 'idle'
@@ -132,11 +138,19 @@ function Stage({
             ? ''
             : unavailable
               ? statusNames[status]
-              : steward
-                ? '奴才领旨，拟交' + t.targetDept + '承办'
-                : audience
-                  ? '请陛下御批'
-                  : verb + '中…'
+              : court.bots
+                ? t.state === 'Reporting'
+                  ? '正在回奏'
+                  : t.state === 'Summarizing'
+                    ? '汇总奏报'
+                    : steward
+                      ? '接旨选部'
+                      : verb + '中…'
+                : steward
+                  ? '奴才领旨，拟交' + t.targetDept + '承办'
+                  : audience
+                    ? '请陛下御批'
+                    : verb + '中…'
           return (
             <div
               key={id}
@@ -167,21 +181,28 @@ function Stage({
                   {words}
                 </button>
               )}
+              {steward && court.bots && showing?.state === 'Review' && !court.pending && (
+                <button className="speech" onClick={() => openTask(showing)}>
+                  请陛下御批
+                </button>
+              )}
               {steward && court.pending && !speaking && <span className="speech">已传旨，候回报</span>}
               <button
                 className="actor"
                 data-seat={i}
-                aria-label={name + ' · ' + statusNames[status]}
+                title={botName(name)}
+                aria-label={botName(name) + ' · ' + statusNames[status]}
                 onClick={() => openAgent(i)}
               >
                 <span className="sprite">
                   <img src={sprites[i]} alt="" draggable="false" />
                 </span>
                 <span className="plate">
-                  {steward && <small>司礼太监</small>}
-                  {id === 'taizi' && <small>东宫</small>}
-                  <i className={'dot ' + status} />
-                  {name}
+                  <small>{official[2]}</small>
+                  <span>
+                    <i className={'dot ' + status} />
+                    {official[5]}
+                  </span>
                 </span>
               </button>
             </div>
@@ -249,7 +270,7 @@ function TaskList({ tasks, open }: { tasks: Task[]; open: (t: Task) => void }) {
           <strong>{t.title}</strong>
           <div className="row">
             <span className="truncate">
-              {owner(t)} · {t.now}
+              {botName(owner(t))} · {t.now}
             </span>
             <ChevronRight size={16} />
           </div>
@@ -268,7 +289,16 @@ function Ledger({ tasks, open }: { tasks: Task[]; open: (t: Task) => void }) {
   const list = tasks.filter(
     (t) =>
       [true, !closed(t) && !forReview(t), forReview(t), closed(t)][filter] &&
-      [t.title, t.id, t.org, t.targetDept].join(' ').includes(query.trim()),
+      [
+        t.title,
+        t.id,
+        t.org,
+        t.targetDept,
+        botName(t.org),
+        t.targetDept?.split('、').map(botName).join(' '),
+      ]
+        .join(' ')
+        .includes(query.trim()),
   )
   return (
     <>
@@ -328,12 +358,18 @@ function Detail({
         <span className="tag">{stages[t.state] ?? t.state}</span>
       </div>
       <h3>{t.title}</h3>
-      <p>{t.now}</p>
+      <p>
+        {court.bots && !closed(t) && !forReview(t) ? botName(t.org) + ' · ' : ''}
+        {t.now}
+      </p>
       {t.templateParams?.steward === '苏培盛' ? (
         <section className="routing">
           <img src={sprites[11]} alt="" />
           <div>
-            <b>苏培盛 · 拟交{t.targetDept}</b>
+            <b>
+              总管太监 苏培盛 ·{' '}
+              {t.targetDept ? (court.bots ? '承办　' : '拟交') + t.targetDept : '正在选部'}
+            </b>
             <small>{t.templateParams.routeReason}</small>
           </div>
         </section>
@@ -344,17 +380,30 @@ function Detail({
       {t.output && (
         <section>
           <h4>回奏</h4>
-          <p className="report">{t.output}</p>
+          <div className="report">
+            {t.output
+              .split(/(\*\*[^*\n]+\*\*)/g)
+              .map((part, i) => (i % 2 ? <strong key={i}>{part.slice(2, -2)}</strong> : part))}
+          </div>
         </section>
       )}
       {t.todos?.length ? (
         <section>
-          <h4>承办事项</h4>
-          {t.todos.map((item, i) => (
-            <p key={i}>
-              {item.status === 'completed' ? '✓' : '○'} {item.title}
-            </p>
-          ))}
+          <h4>
+            {court.bots
+              ? '部门回执 · ' +
+                t.todos.filter((item) => item.status === 'completed').length +
+                '/' +
+                t.todos.length
+              : '承办事项'}
+          </h4>
+          <div className={court.bots ? 'department-list' : ''}>
+            {t.todos.map((item, i) => (
+              <p key={i} className={court.bots && item.title === t.org ? 'current-dept' : ''}>
+                {item.status === 'completed' ? '✓' : '○'} {court.bots ? botName(item.title) : item.title}
+              </p>
+            ))}
+          </div>
         </section>
       ) : null}
       {!court.live && <p className="tip">演示模式仅模拟流转，不会执行实际任务。</p>}
@@ -371,14 +420,20 @@ function Detail({
                 onChange={(e) => setNote(e.target.value)}
               />
             ) : (
-              <p>撤回后将停止办理，仍保留记录。</p>
+              <p>
+                {confirm === 'resume'
+                  ? '再次发送可能重复执行，请先核对 Bot 主聊天。'
+                  : court.bots
+                    ? '撤回将停止后续传递，无法中断已送达的 Bot 工作。'
+                    : '撤回后将停止办理，仍保留记录。'}
+              </p>
             )}
             <div className="buttons">
               <button disabled={busy} onClick={() => ask(null)}>
                 返回
               </button>
               <button className="primary" disabled={busy} onClick={() => apply(confirm)}>
-                {confirm === 'reject' ? '确认封驳' : '确认撤回'}
+                {confirm === 'reject' ? '确认封驳' : confirm === 'resume' ? '确认重发' : '确认撤回'}
               </button>
             </div>
           </section>
@@ -386,7 +441,7 @@ function Detail({
           <div className="buttons">
             {forReview(t) && (
               <>
-                <button className="primary" disabled={busy} onClick={() => apply('approve')}>
+                <button className="primary" disabled={busy || t.veto} onClick={() => apply('approve')}>
                   <Check />
                   准奏
                 </button>
@@ -396,11 +451,11 @@ function Detail({
               </>
             )}
             {t.state === 'Blocked' ? (
-              <button disabled={busy} onClick={() => apply('resume')}>
+              <button disabled={busy} onClick={() => (t.retrySend ? ask('resume') : apply('resume'))}>
                 <Play />
-                恢复
+                {t.retrySend ? '重发本环节' : '恢复'}
               </button>
-            ) : (
+            ) : court.bots && forReview(t) ? null : (
               <button disabled={busy} onClick={() => apply('stop')}>
                 <Pause />
                 暂停
@@ -421,12 +476,12 @@ function Detail({
             <div key={i}>
               <small>{timeOf(event.at)}</small>
               <b>
-                {event.from} → {event.to}
+                {botName(event.from)} → {botName(event.to)}
               </b>
               <p>{event.remark}</p>
             </div>
           ))}
-        {court.live && t.templateParams?.steward === '苏培盛' && (
+        {court.live && !court.bots && t.templateParams?.steward === '苏培盛' && (
           <div>
             <b>御前传旨 · 苏培盛</b>
             <p>拟交{t.targetDept}，已送 Edict 登记。</p>
@@ -454,7 +509,7 @@ function AgentInfo({
     (t) =>
       t.templateParams?.steward === name ||
       owner(t) === name ||
-      t.targetDept === name ||
+      t.targetDept?.split('、').includes(name) ||
       t.flow_log?.some((e) => e.to === name || e.from === name),
   )
   return (
@@ -472,7 +527,9 @@ function AgentInfo({
       {id === 'supeisheng' && (
         <>
           <p className="tip">
-            奴才在此候旨。您点名的部门优先，未点名时，奴才按旨意里的关键词选择承办部门，交三省拟审。若无匹配，交礼部整理需求。
+            {court.bots
+              ? '奴才在此候旨。您可指定承办部门，或让奴才选定主责和协办，经弘历、三省转办后向您回奏。'
+              : '奴才在此候旨。您点名的部门优先，未点名时，奴才按旨意里的关键词选择承办部门，交三省拟审。若无匹配，交礼部整理需求。'}
           </p>
           <div className="buttons">
             <button className="primary" onClick={() => assign('')}>
@@ -482,16 +539,16 @@ function AgentInfo({
           </div>
         </>
       )}
-      {agent && (
+      {agent && !court.bots && (
         <p>
           最近活动　{agent.lastActive || '无记录'}　会话 {agent.sessions ?? 0}
         </p>
       )}
-      {index >= 4 && index < 10 && (
+      {index >= 4 && (index < 10 || (court.bots && index === 10)) && (
         <div className="buttons">
           <button className="primary" onClick={() => assign(name)}>
             <Feather />
-            拟旨交由{name}承办
+            拟旨交由{botName(name)}承办
           </button>
         </div>
       )}
@@ -513,6 +570,9 @@ function App() {
     if (inOrca) remember('dynasty.draft', title)
   }, [title])
   const [dept, choose] = useState('')
+  useEffect(() => {
+    choose('')
+  }, [court.bots])
   const [toast, setToast] = useState('')
   const [fullscreen, setFullscreen] = useState(false)
   const text = useRef<HTMLInputElement>(null)
@@ -558,7 +618,11 @@ function App() {
       write('')
       choose('')
       notice(
-        live ? '苏培盛已传旨，拟交' + routeEdict(value, dept).department + '承办 · ' + id : '苏培盛接旨',
+        court.bots
+          ? '已登记，交苏培盛传旨 · ' + id
+          : live
+            ? '苏培盛已传旨，拟交' + routeEdict(value, dept).department + '承办 · ' + id
+            : '苏培盛接旨',
       )
     }, notice)
   }
@@ -571,7 +635,7 @@ function App() {
     tasks: '圣旨簿',
     roster: '百官录',
     bots: '朝堂初始化',
-    agent: officials[index][1],
+    agent: botName(officials[index][1]),
     detail: '圣旨详情',
     config: '朝堂设置',
     templates: '拟旨范本',
@@ -607,7 +671,15 @@ function App() {
         <div className="controls">
           <button className="mode" title="切换数据来源" onClick={() => setStack(['config'])}>
             <i className={'dot ' + (!live ? 'demo' : synced ? 'idle' : 'offline')} />
-            {!live ? '演示模式' : synced ? 'Edict 在线' : error ? '连接失败' : '连接中'}
+            {!live
+              ? '演示模式'
+              : synced
+                ? court.bots
+                  ? 'Orca 实办'
+                  : 'Edict 在线'
+                : error
+                  ? '连接失败'
+                  : '连接中'}
           </button>
           <button className="icon" aria-label="朝堂设置" onClick={() => setStack(['config'])}>
             <Settings />
@@ -642,7 +714,7 @@ function App() {
               (court.pending
                 ? '已收旨，等待同步 · ' + court.pending
                 : last
-                  ? owner(last) + ' · ' + last.now + '　' + last.title
+                  ? botName(owner(last)) + ' · ' + last.now + '　' + last.title
                   : '百官候旨')}
           </span>
           <ChevronRight />
@@ -668,7 +740,7 @@ function App() {
             ref={text}
             disabled={busy}
             value={title}
-            placeholder="在此拟旨，交苏培盛传办…"
+            placeholder={court.bots ? '颁旨给本机 Bot，交苏培盛传办…' : '在此拟旨，交苏培盛传办…'}
             onChange={(e) => write(e.target.value)}
           />
           {title.length > 70 && <small>{[...title].length}/100</small>}
@@ -682,8 +754,11 @@ function App() {
               onChange={(e) => choose(e.target.value)}
             >
               <option value="">苏培盛分派</option>
+              {court.bots && <option value="钦天监">{botName('钦天监')}</option>}
               {ministries.map(([, name]) => (
-                <option key={name}>{name}</option>
+                <option key={name} value={name}>
+                  {botName(name)}
+                </option>
               ))}
             </select>
           </label>
@@ -717,15 +792,15 @@ function App() {
             </button>
           )}
           {panel === 'roster' &&
-            officials.map(([, name, role], i) => {
+            officials.map(([, name], i) => {
               const { status, tasks } = statusOf(court, i)
               return (
                 <button className="person" key={name} onClick={() => openAgent(i)}>
                   <img src={sprites[i]} alt="" />
                   <div>
-                    <strong>{name}</strong>
+                    <strong>{botName(name)}</strong>
                     <small>
-                      {role} · {tasks.length} 件在办
+                      {name} · {tasks.length} 件在办
                     </small>
                   </div>
                   <span>
@@ -767,7 +842,7 @@ function App() {
                     focus()
                   }}
                 >
-                  <strong>{ministries[i][1]}</strong>
+                  <strong>{botName(ministries[i][1])}</strong>
                   {value}
                 </button>
               ))}
@@ -776,10 +851,34 @@ function App() {
           {panel === 'config' && (
             <>
               <h4>数据来源</h4>
+              {inOrca && (
+                <button
+                  className={'item ' + (court.bots ? 'selected' : '')}
+                  disabled={busy}
+                  onClick={() => court.switchMode('bots')}
+                >
+                  <strong>
+                    <Users />
+                    Orca 实办{court.bots && <Check />}
+                  </strong>
+                  交苏培盛选部，经弘历、三省交办。圣旨和各环节回复会发到本机角色的主聊天，使用真实模型。切换模式不会停止办理。
+                </button>
+              )}
+              {court.bots && (
+                <p className="tip">
+                  {error ||
+                    (synced
+                      ? '本机已就绪 ' +
+                        court.agents.filter((a) => a.status === 'idle').length +
+                        '/12 · 只唤醒相关角色'
+                      : '正在核对本机朝堂…')}{' '}
+                  <button onClick={() => setStack([...stack, 'bots'])}>核对百官</button>
+                </p>
+              )}
               <button
                 className={'item ' + (!live ? 'selected' : '')}
                 disabled={busy}
-                onClick={() => court.switchMode(false)}
+                onClick={() => court.switchMode('demo')}
               >
                 <strong>
                   <BookOpenText />
@@ -789,17 +888,17 @@ function App() {
                 。演示圣旨不会发送给真实 Bot。
               </button>
               <button
-                className={'item ' + (live ? 'selected' : '')}
+                className={'item ' + (live && !court.bots ? 'selected' : '')}
                 disabled={busy}
-                onClick={() => court.switchMode(true)}
+                onClick={() => court.switchMode('live')}
               >
                 <strong>
                   <Radio />
-                  连接 Edict{live && <Check />}
+                  连接 Edict{live && !court.bots && <Check />}
                 </strong>
                 连接三省六部看板，颁布的圣旨将提交给实际的 Edict 服务。
               </button>
-              {live && (
+              {live && !court.bots && (
                 <>
                   <p>{error || (synced ? '已连接 Edict，每 3 秒同步任务。' : '正在连接 Edict…')}</p>
                   <div className="buttons">
@@ -810,7 +909,7 @@ function App() {
                   </div>
                 </>
               )}
-              {inOrca ? (
+              {court.bots ? null : inOrca ? (
                 <ConnectionSettings onApply={court.reconnect} disabled={busy} />
               ) : (
                 <p className="tip">

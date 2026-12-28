@@ -80,17 +80,17 @@ test('Only expose local court roles and the role marker', () => {
   const bots = [
     {
       id: 'a',
-      name: '太子',
-      specialty: 'Bot Dynasty · 储君。私密内容',
+      name: '宝亲王 弘历',
+      specialty: 'Bot Dynasty · 宝亲王。私密内容',
       agent: 'codex',
       path: 'private',
     },
-    { id: 'b', name: '太子', onClient: 'remote' },
+    { id: 'b', name: '宝亲王 弘历', onClient: 'remote' },
     { id: 'c', name: '其他助手' },
-    { id: 'd', name: '苏培盛', paused: true, specialty: '其他。' },
+    { id: 'd', name: '总管太监 苏培盛', paused: true, specialty: '其他。' },
   ]
   assert.deepEqual(worker.summarizeRoster({ ok: true, result: { bots } }), [
-    { id: 'a', name: '太子', specialty: 'Bot Dynasty · 储君。', agent: 'codex', paused: false },
-    { id: 'd', name: '苏培盛', specialty: '', agent: '', paused: true },
+    { id: 'a', name: '宝亲王 弘历', specialty: 'Bot Dynasty · 宝亲王。', agent: 'codex', paused: false },
+    { id: 'd', name: '总管太监 苏培盛', specialty: '', agent: '', paused: true },
   ])
 })

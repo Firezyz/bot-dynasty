@@ -1206,7 +1206,82 @@ button.person:hover {
     gap: 8px;
   }
 }
-.bot-status{border-top:1px solid var(--line);padding:12px 0}
-.bot-status summary{cursor:pointer}
-.bot-status summary span{float:right;color:var(--gold);font-size:13px}
-.bot-status p{user-select:text}
+.bot-status {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.bot-status summary {
+  cursor: pointer;
+}
+.bot-status summary span {
+  float: right;
+  color: var(--gold);
+  font-size: 13px;
+}
+.bot-status p {
+  user-select: text;
+}
+
+.timeline p,
+.report,
+.routing small {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.content .report {
+  color: #f1dfc2;
+  background: #332721;
+  border-left: 2px solid var(--gold);
+  padding: 12px 16px;
+  line-height: 1.85;
+}
+.report strong {
+  color: var(--gold);
+}
+.department-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.content .department-list p {
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 13px;
+}
+.department-list .current-dept {
+  color: var(--gold);
+  background: #59351e;
+}
+
+.actor .plate {
+  display: grid;
+  justify-items: center;
+  padding: 3px 8px;
+  letter-spacing: 0;
+  line-height: 1.28;
+}
+.actor .plate small {
+  display: block;
+  color: #e2be8e;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+.actor .plate span {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.actor .plate .dot {
+  margin: 0;
+}
+@media (max-width: 600px), (max-height: 660px) {
+  .actor .plate {
+    padding: 2px 4px;
+    font-size: 11px;
+  }
+  .actor .plate small {
+    font-size: 10px;
+  }
+}

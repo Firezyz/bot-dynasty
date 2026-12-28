@@ -34,11 +34,14 @@ for (const file of [
   'panel',
   'orca-plugin.json',
   'worker.ts',
+  'officials.ts',
+  'flow.ts',
   'README.md',
   'THIRD-PARTY.txt',
   'icon.png',
 ])
   cpSync('plugin/' + file, path + '/' + file, { recursive: true })
+cpSync('docs/bot-initialization.md', path + '/bot-initialization.md')
 const html = read(path + '/panel/index.html')
 if (/(?:src|href)="(?:\/|https?:)/.test(html)) throw new Error('Panel resources must be relative')
 for (const file of readdirSync(path + '/panel/assets').filter((f) => f.endsWith('.css'))) {
