@@ -427,7 +427,7 @@ input::placeholder {
 .dept svg {
   width: 15px;
 }
-select {
+.dept select {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1283,5 +1283,118 @@ button.person:hover {
   }
   .actor .plate small {
     font-size: 10px;
+  }
+}
+
+.council-bar {
+  position: absolute;
+  top: clamp(6px, 1.6cqh, 18px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  max-width: 94%;
+  white-space: nowrap;
+  padding: 6px 12px;
+  color: #fff0d7;
+  background: #201512ed;
+  border: 1px solid #c39053;
+  border-radius: 6px;
+  font-size: 13px;
+  box-shadow:
+    0 3px 9px #10090852,
+    inset 0 0 0 2px #39281d;
+}
+.council-bar b {
+  font-weight: 500;
+  color: var(--gold);
+  border-right: 1px solid #ae895687;
+  padding-right: 10px;
+}
+.council-bar svg {
+  color: var(--gold);
+  width: 16px;
+  height: 16px;
+}
+.council-bar.deliberating svg:first-child {
+  color: #70efc5;
+}
+.unit.group-speaker {
+  z-index: 3;
+}
+.unit.deliberating .sprite {
+  animation: discuss 1.9s ease-in-out infinite;
+  filter: drop-shadow(0 0 6px #ffcd59b8);
+}
+.unit.deliberating .plate {
+  background: #502510;
+  border-color: #ffd371;
+  box-shadow: 0 0 10px #ffbc4f94;
+}
+@keyframes discuss {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  38% {
+    transform: translateY(-5%);
+  }
+  58% {
+    transform: translateY(-3%) scaleY(0.95);
+  }
+}
+.unit .speech.group-speech {
+  bottom: 101%;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  font-size: clamp(11px, 2cqh, 14px);
+  padding: 4px 9px;
+  animation: none;
+}
+.unit .speech.group-speech:after {
+  display: block;
+  left: calc(50% - 6px);
+  right: auto;
+}
+.unit .group-speech i {
+  display: inline-block;
+  width: 1em;
+  vertical-align: bottom;
+  overflow: hidden;
+}
+.unit .group-speech i:before {
+  content: '…';
+  display: block;
+  animation: replying 1.2s steps(4) infinite;
+}
+@keyframes replying {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+  100% {
+    clip-path: inset(0);
+  }
+}
+@media (max-width: 520px), (max-height: 690px) {
+  .council-bar {
+    top: 5px;
+    font-size: 12px;
+    gap: 5px;
+    padding: 4px 8px;
+  }
+  .unit .speech.group-speech {
+    padding: 3px 5px;
+  }
+  .unit.astronomer .speech.group-speech {
+    bottom: 83%;
+    left: auto;
+    right: 90%;
+    transform: none;
+  }
+  .unit.astronomer .speech.group-speech:after {
+    display: none;
   }
 }

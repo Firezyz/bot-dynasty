@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { listLocalBots, orders, inOrca, preference, remember } from './host.ts'
+import { listLocalBots, listOrders, orders, inOrca, preference, remember } from './host.ts'
 import { advance, initialTasks, intervene, issue } from './court.ts'
 import type { Action, Agent, Task } from './court.ts'
 import { planRoster } from './botRoster.ts'
 import { routeEdict } from './steward.ts'
 import { command, dispatch, fetchAgents, fetchTasks } from './edict.ts'
+
+import { useGroup } from './useGroup.ts'
 
 const STORAGE_KEY = 'dynasty.sim.v2'
 function restore(): Task[] {
@@ -20,6 +22,7 @@ function restore(): Task[] {
   return initialTasks()
 }
 export function useCourt() {
+  const group = useGroup()
   const [mode, setMode] = useState(() =>
     preference('dynasty.mode') === 'live'
       ? 'live'
@@ -62,9 +65,7 @@ export function useCourt() {
       try {
         let data: Task[]
         if (bots) {
-          const result = await orders({ op: 'list' })
-          if (!('tasks' in result) || !Array.isArray(result.tasks)) throw Error('本机圣旨簿无法读取')
-          data = result.tasks
+          data = await listOrders()
         } else data = await fetchTasks()
         if (!ended) {
           setRemote(data)
@@ -167,8 +168,10 @@ export function useCourt() {
     }
   }
   return {
+    group,
     live,
     bots,
+    demo,
     tasks: live ? remote : demo,
     agents,
     switchMode,

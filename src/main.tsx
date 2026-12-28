@@ -12,7 +12,6 @@ import {
   Play,
   RefreshCw,
   ScrollText,
-  Search,
   Settings,
   Stamp,
   Undo2,
@@ -37,6 +36,10 @@ import { Dispatch } from './Dispatch.tsx'
 import { sprites } from './sprite.ts'
 import { useCourt } from './useCourt.ts'
 import './style.css'
+import { useGroupTurns } from './useGroupTurns.ts'
+import { groupOrders, relatedTo, replyStatus } from './relatedOrders.ts'
+import { stamp, Text } from './JournalParts.tsx'
+import { Ledger } from './Ledger.tsx'
 
 type Panel = 'bots' | 'tasks' | 'roster' | 'config' | 'detail' | 'agent' | 'templates'
 type Court = ReturnType<typeof useCourt>
@@ -67,23 +70,25 @@ function statusOf(court: Court, index: number) {
   const [id, name] = officials[index]
   const tasks = court.tasks.filter((t) => active(t) && owner(t) === name)
   const agent = court.agents.find((a) => a.id === id)
-  const status = court.bots
-    ? !court.synced
-      ? 'unknown'
-      : tasks.length
-        ? 'running'
-        : (agent?.status ?? 'unknown')
-    : id === 'supeisheng'
-      ? tasks.length || court.busy
-        ? 'running'
-        : 'idle'
-      : court.live
-        ? court.synced
-          ? (agent?.status ?? 'unknown')
-          : 'unknown'
+  const status = court.group.working.some((m) => m.role === name)
+    ? 'running'
+    : court.bots
+      ? !court.synced
+        ? 'unknown'
         : tasks.length
           ? 'running'
+          : (agent?.status ?? 'unknown')
+      : id === 'supeisheng'
+        ? tasks.length || court.busy
+          ? 'running'
           : 'idle'
+        : court.live
+          ? court.synced
+            ? (agent?.status ?? 'unknown')
+            : 'unknown'
+          : tasks.length
+            ? 'running'
+            : 'idle'
   return { status, tasks, agent }
 }
 function timeOf(date: string) {
@@ -101,12 +106,15 @@ function timeOf(date: string) {
 function Stage({
   court,
   openAgent,
+  openGroup,
   openTask,
 }: {
   court: Court
   openAgent: (index: number) => void
+  openGroup: (name: string) => void
   openTask: (task: Task) => void
 }) {
+  const group = court.group
   const showing = court.tasks.find((t) => active(t) && t.state !== 'Review') ?? court.tasks.find(active)
   return (
     <main className="stage" aria-label="朝堂">
@@ -125,11 +133,26 @@ function Stage({
           ))}
         </div>
         <div className="throne" aria-hidden />
+        {inOrca && (group.focus || group.error || group.members.some((m) => m.state === '已入群')) && (
+          <button
+            className={'council-bar ' + (group.working.length ? 'deliberating' : '')}
+            onClick={() => openGroup(group.focus?.role || '苏培盛')}
+          >
+            <Radio />
+            <b>御前议政群</b>
+            <span className="truncate" aria-live="polite">
+              {group.error || group.caption}
+            </span>
+            <ChevronRight />
+          </button>
+        )}
         {officials.map((official, i) => {
           const [id, name, , , verb] = official
           const { status, tasks } = statusOf(court, i)
+          const inSession = group.working.some((m) => m.role === name)
+          const talking = group.visible && group.focus?.role === name
           const t = tasks[0],
-            speaking = showing && t === showing,
+            speaking = !talking && showing && t === showing,
             steward = id === 'supeisheng'
           const [x, y, mx, my, rank] = seats[id]
           const audience = speaking && t.state === 'Review'
@@ -159,7 +182,9 @@ function Stage({
                 rank +
                 ' ' +
                 (audience ? 'audience ' : '') +
-                (t ? 'working ' : '') +
+                (t || inSession || talking ? 'working ' : '') +
+                (inSession ? 'deliberating ' : '') +
+                (talking ? 'speaking group-speaker ' : '') +
                 (speaking ? 'speaking' : '')
               }
               style={
@@ -172,6 +197,16 @@ function Stage({
                 } as CSSProperties
               }
             >
+              {talking && (
+                <button
+                  className="speech group-speech"
+                  key={group.focus.at + group.focus.state}
+                  onClick={() => openGroup(name)}
+                >
+                  {group.speech}
+                  {inSession && <i aria-hidden />}
+                </button>
+              )}
               {speaking && (
                 <button
                   key={t.id + t.state}
@@ -181,17 +216,21 @@ function Stage({
                   {words}
                 </button>
               )}
-              {steward && court.bots && showing?.state === 'Review' && !court.pending && (
+              {!talking && steward && court.bots && showing?.state === 'Review' && !court.pending && (
                 <button className="speech" onClick={() => openTask(showing)}>
                   请陛下御批
                 </button>
               )}
-              {steward && court.pending && !speaking && <span className="speech">已传旨，候回报</span>}
+              {!talking && steward && court.pending && !speaking && (
+                <span className="speech">已传旨，候回报</span>
+              )}
               <button
                 className="actor"
                 data-seat={i}
                 title={botName(name)}
-                aria-label={botName(name) + ' · ' + statusNames[status]}
+                aria-label={
+                  botName(name) + ' · ' + (inSession ? '御前议政群办理中' : statusNames[status])
+                }
                 onClick={() => openAgent(i)}
               >
                 <span className="sprite">
@@ -208,7 +247,7 @@ function Stage({
             </div>
           )
         })}
-        <Dispatch tasks={court.tasks} ready={!court.live || court.synced} />
+        <Dispatch members={group.members} tasks={court.tasks} ready={!court.live || court.synced} />
       </div>
     </main>
   )
@@ -234,6 +273,7 @@ function Drawer({
   return (
     <dialog
       ref={ref}
+      className={title === '圣旨簿' ? 'journal-dialog' : undefined}
       onCancel={close}
       onClick={(e) => {
         if (e.target === ref.current) close()
@@ -282,52 +322,13 @@ function TaskList({ tasks, open }: { tasks: Task[]; open: (t: Task) => void }) {
   )
 }
 
-function Ledger({ tasks, open }: { tasks: Task[]; open: (t: Task) => void }) {
-  const [query, search] = useState('')
-  const [filter, setFilter] = useState(0)
-  const filters = ['全部', '办理中', '待御批', '已归档']
-  const list = tasks.filter(
-    (t) =>
-      [true, !closed(t) && !forReview(t), forReview(t), closed(t)][filter] &&
-      [
-        t.title,
-        t.id,
-        t.org,
-        t.targetDept,
-        botName(t.org),
-        t.targetDept?.split('、').map(botName).join(' '),
-      ]
-        .join(' ')
-        .includes(query.trim()),
-  )
-  return (
-    <>
-      <label className="search">
-        <Search size={17} />
-        <input
-          aria-label="查找圣旨"
-          placeholder="搜索旨意、编号或部门"
-          value={query}
-          onChange={(e) => search(e.target.value)}
-        />
-      </label>
-      <div className="filters">
-        {filters.map((name, i) => (
-          <button key={name} className={filter === i ? 'current' : ''} onClick={() => setFilter(i)}>
-            {name}
-          </button>
-        ))}
-      </div>
-      <TaskList tasks={list} open={open} />
-    </>
-  )
-}
-
 function Detail({
   task: t,
   court,
   notice,
+  converse,
 }: {
+  converse?: () => void
   task: Task
   court: Court
   notice: (text: string) => void
@@ -357,6 +358,13 @@ function Detail({
         <small>{t.id}</small>
         <span className="tag">{stages[t.state] ?? t.state}</span>
       </div>
+      {converse && (
+        <button className="conversation-link" onClick={converse}>
+          <MessageSquareText />
+          {court.bots ? '查看对话并追问' : '查看对话'}
+          <ChevronRight />
+        </button>
+      )}
       <h3>{t.title}</h3>
       <p>
         {court.bots && !closed(t) && !forReview(t) ? botName(t.org) + ' · ' : ''}
@@ -497,30 +505,38 @@ function AgentInfo({
   index,
   open,
   assign,
+  viewGroup,
 }: {
   court: Court
   index: number
   open: (t: Task) => void
   assign: (s: string) => void
+  viewGroup: (role: string) => void
 }) {
   const [id, name, role, desc] = officials[index]
   const { status, agent } = statusOf(court, index)
-  const tasks = court.tasks.filter(
-    (t) =>
-      t.templateParams?.steward === name ||
-      owner(t) === name ||
-      t.targetDept?.split('、').includes(name) ||
-      t.flow_log?.some((e) => e.to === name || e.from === name),
-  )
+  const tasks = court.tasks.filter((t) => relatedTo(t, name))
+  const seat = court.group.members.find((m) => m.role === name)
+  const read = seat && seat.state !== '待核对' && seat.state !== '读取失败' ? seat : undefined
+  const { data, error } = useGroupTurns(read, court.group.revision)
+  const orders = groupOrders(data?.turns ?? [])
+  const loading = inOrca && !error && (!seat ? court.group.busy : !!read && !data)
+  const issue =
+    error ||
+    court.group.error ||
+    (seat?.state === '读取失败'
+      ? '群聊读取失败'
+      : seat?.state === '待核对'
+        ? '未能核对该官员的群席位'
+        : '')
+  const total = orders.length + tasks.length
   return (
     <>
       <div className="person">
         <img src={sprites[index]} alt="" />
         <div>
           <strong>{role}</strong>
-          <small>
-            {id} · {statusNames[status]}
-          </small>
+          <small>{read?.at ? '御前议政群 · ' + read.state : statusNames[status]}</small>
         </div>
       </div>
       <p>{desc}</p>
@@ -552,8 +568,79 @@ function AgentInfo({
           </button>
         </div>
       )}
-      <h4>相关圣旨 · {tasks.length}</h4>
-      <TaskList tasks={tasks} open={open} />
+      <div className="row related-title">
+        <h4>相关圣旨{loading ? '' : ' · ' + total}</h4>
+        {read && (
+          <button onClick={() => viewGroup(name)}>
+            查看群聊 <ChevronRight size={15} />
+          </button>
+        )}
+      </div>
+      {loading && <p className="tip">正在核对御前议政群记录…</p>}
+      {issue && (
+        <p role="alert">
+          {issue} <button onClick={court.group.refresh}>重试</button>
+        </p>
+      )}
+      {orders.map((turns, i) => {
+        const first = turns[0],
+          last = turns[turns.length - 1]
+        const title = first.question || first.assignment?.split('\n')[0] || '群内交办'
+        const state = replyStatus(last)
+        return (
+          <details className="item related-order" key={title + '-' + (orders.length - i)}>
+            <summary>
+              <div className="row">
+                <span className={'tag ' + (last.waiting ? 'review' : '')}>{state}</span>
+                <small>御前议政群{i === 0 && seat?.at ? ' · ' + stamp(seat.at) : ''}</small>
+              </div>
+              <strong>{title}</strong>
+              <div className="row">
+                <span className="truncate">
+                  {first.from ? botName(first.from) + ' 交办' : '皇上亲谕'} · {turns.length} 轮
+                </span>
+                <ChevronRight size={16} />
+              </div>
+              <div className="related-preview">
+                {(last.answer || last.assignment || '正在办理…').replace(/\s+/g, ' ')}
+              </div>
+            </summary>
+            {turns.map((turn, n) => (
+              <section key={n}>
+                {turn.from && turn.assignment && (
+                  <>
+                    <h4>
+                      {botName(turn.from)} ·{' '}
+                      {turn.assignment.startsWith('【协办复命】') ? '复命' : '交办'}
+                    </h4>
+                    <div>
+                      <Text text={turn.assignment} />
+                    </div>
+                  </>
+                )}
+                <h4>
+                  {botName(name)} · {replyStatus(turn)}
+                </h4>
+                <div>
+                  <Text text={turn.waiting ? '正在办理…' : turn.answer || '暂无可核对的答复'} />
+                </div>
+              </section>
+            ))}
+          </details>
+        )
+      })}
+      {data?.limited && <p className="tip">仅显示近期群聊记录，完整往来请到原群查看。</p>}
+      {tasks.length > 0 && (
+        <>
+          <h4>
+            {court.bots ? 'Orca 实办' : court.live ? 'Edict' : '演示'} · {tasks.length}
+          </h4>
+          <TaskList tasks={tasks} open={open} />
+        </>
+      )}
+      {!total && !loading && !issue && (
+        <p className="empty">{seat?.at ? '未能核对近期问答，请查看原群。' : '暂无相关圣旨'}</p>
+      )}
     </>
   )
 }
@@ -565,6 +652,13 @@ function App() {
   const panel = stack.at(-1)
   const [index, selectOfficial] = useState(0)
   const [taskId, selectTask] = useState('')
+  const [initialOrder, enterLedger] = useState('')
+  const [groupRole, selectGroupRole] = useState('')
+  function showLedger(id = '', role = '') {
+    selectGroupRole(role)
+    enterLedger(id)
+    setStack(['tasks'])
+  }
   const [title, write] = useState(() => (inOrca ? (preference('dynasty.draft') ?? '') : ''))
   useEffect(() => {
     if (inOrca) remember('dynasty.draft', title)
@@ -579,6 +673,9 @@ function App() {
   const timer = useRef(0)
   const t = tasks.find((t) => t.id === taskId)
   const last = tasks.find((t) => active(t) && t.state !== 'Review') ?? tasks.find(active) ?? tasks[0]
+  const group = court.group
+  const showGroup = (role: string) => showLedger('', role)
+  const groupTicker = group.visible && !error && !court.pending && (!last || !active(last))
   const reviews = tasks.filter(forReview).length
   const disabled = busy || (live && !synced)
   const close = () => setStack([])
@@ -659,7 +756,7 @@ function App() {
             <Landmark />
             朝堂
           </button>
-          <button onClick={() => setStack(['tasks'])}>
+          <button onClick={() => showLedger()}>
             <ScrollText />
             圣旨簿{reviews > 0 && <em>{reviews}</em>}
           </button>
@@ -699,23 +796,31 @@ function App() {
           )}
         </div>
       </header>
-      <Stage court={court} openAgent={openAgent} openTask={openTask} />
+      <Stage court={court} openGroup={showGroup} openAgent={openAgent} openTask={openTask} />
       <footer>
         <button
           className="ticker"
           onClick={() =>
-            error ? setStack(['config']) : last && !court.pending ? openTask(last) : setStack(['tasks'])
+            groupTicker
+              ? showGroup(group.focus.role)
+              : error
+                ? setStack(['config'])
+                : last && !court.pending
+                  ? openTask(last)
+                  : showLedger()
           }
         >
           {error ? <CircleAlert /> : <MessageSquareText />}
-          <b>{error ? '连接中断' : '朝堂动态'}</b>
+          <b>{error ? '连接中断' : groupTicker ? '群议动态' : '朝堂动态'}</b>
           <span className="truncate">
-            {error ||
-              (court.pending
-                ? '已收旨，等待同步 · ' + court.pending
-                : last
-                  ? botName(owner(last)) + ' · ' + last.now + '　' + last.title
-                  : '百官候旨')}
+            {groupTicker
+              ? group.caption + (group.context ? ' · ' + group.context.replace(/\s+/g, ' ') : '')
+              : error ||
+                (court.pending
+                  ? '已收旨，等待同步 · ' + court.pending
+                  : last
+                    ? botName(owner(last)) + ' · ' + last.now + '　' + last.title
+                    : '百官候旨')}
           </span>
           <ChevronRight />
         </button>
@@ -777,9 +882,20 @@ function App() {
           back={stack.length > 1 ? () => setStack(stack.slice(0, -1)) : undefined}
         >
           {message}
-          {panel === 'tasks' && <Ledger tasks={tasks} open={openTask} />}
+          {panel === 'tasks' && (
+            <Ledger
+              court={court}
+              initial={initialOrder}
+              groupRole={groupRole}
+              detail={(record) => <Detail task={record} court={court} notice={notice} />}
+            />
+          )}
           {panel === 'detail' &&
-            (t ? <Detail task={t} court={court} notice={notice} /> : <p>当前未同步到这道圣旨。</p>)}
+            (t ? (
+              <Detail task={t} court={court} notice={notice} converse={() => showLedger(t.id)} />
+            ) : (
+              <p>当前未同步到这道圣旨。</p>
+            ))}
           {panel === 'bots' && <BotSetup />}
           {panel === 'roster' && inOrca && (
             <button className="item" onClick={() => setStack([...stack, 'bots'])}>
@@ -800,7 +916,8 @@ function App() {
                   <div>
                     <strong>{botName(name)}</strong>
                     <small>
-                      {name} · {tasks.length} 件在办
+                      {name} ·{' '}
+                      {group.working.some((m) => m.role === name) ? '群议中' : tasks.length + ' 件在办'}
                     </small>
                   </div>
                   <span>
@@ -813,6 +930,8 @@ function App() {
             })}
           {panel === 'agent' && (
             <AgentInfo
+              key={index}
+              viewGroup={showGroup}
               index={index}
               court={court}
               open={openTask}

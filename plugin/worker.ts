@@ -1,3 +1,4 @@
+import { groupMonitor } from './group.ts'
 import { courtService, object, summarizeRoster } from './flow.ts'
 export { summarizeRoster } from './flow.ts'
 import { execFile } from 'node:child_process'
@@ -74,7 +75,12 @@ export async function requestEdict(input: unknown, signal: AbortSignal) {
     if (!Array.isArray(result.tasks)) throw new Error()
     const tasks = result.tasks
       .filter(object)
-      .filter((t) => !t.archived && typeof t.id === 'string' && !t.id.startsWith('OC-'))
+      .filter(
+        (t) =>
+          (input.includeArchived === true || !t.archived) &&
+          typeof t.id === 'string' &&
+          !t.id.startsWith('OC-'),
+      )
       .map((t) => {
         const {
           id,
@@ -91,6 +97,7 @@ export async function requestEdict(input: unknown, signal: AbortSignal) {
           todos,
         } = t
         return {
+          archived: !!t.archived,
           id,
           title,
           org,
@@ -159,7 +166,13 @@ let service: ReturnType<typeof courtService> | undefined
 export default function activate(orca: OrcaWorkerApi) {
   const court = courtService(orca.storage, cli, readRoster, (message) => orca.log(message))
   service = court
-  orca.panels.handle('dynasty.orders', (input) => court.request(input))
+  // Optional message fields must be absent, never undefined, at the JSON boundary.
+  orca.panels.handle(
+    'dynasty.orders',
+    async (input) => JSON.parse(JSON.stringify(await court.request(input))) as unknown,
+  )
+  const observeGroup = groupMonitor(readRoster, cli)
+  orca.panels.handle('dynasty.group', (input, { signal }) => observeGroup(input, signal))
   orca.panels.handle('dynasty.roster', (_input, { signal }) => readRoster(signal))
   orca.panels.handle('edict', (input, { signal }) => requestEdict(input, signal))
   court.start()

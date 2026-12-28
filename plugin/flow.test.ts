@@ -3,7 +3,7 @@ import { courtService, answerFor } from './flow.ts'
 import { officials, botName } from './officials.ts'
 
 function fixture() {
-  let value: string | null = null
+  const storage = new Map<string, string>()
   let reply = '承办：礼部｜文辞'
   let prompt = ''
   let session = ''
@@ -49,9 +49,9 @@ function fixture() {
   function mount() {
     return courtService(
       {
-        get: async () => value,
+        get: async (key) => storage.get(key),
         set: async (_, data) => {
-          value = data
+          storage.set(_, data)
         },
       },
       call,
@@ -77,6 +77,7 @@ function fixture() {
     await court.tick()
   }
   return {
+    send: (input: object) => court.request(input),
     sent,
     rows,
     current,
@@ -100,7 +101,7 @@ function fixture() {
 test('Real roles handle a multi-department order and return to the emperor', async () => {
   const f = fixture()
   await f.issue()
-  assert.ok((await f.issue()).error)
+  assert.ok('error' in (await f.issue()))
   await f.turn('承办：礼部、钦天监｜联办')
   await f.turn()
   await f.turn()
@@ -166,9 +167,9 @@ test('Do not auto-resend a lost acknowledgment or accept an unrelated reply', as
 
 test('Only local, unique and enabled officials are allowed', async () => {
   const f = fixture()
-  assert.ok((await f.issue('其他助手')).error)
+  assert.ok('error' in (await f.issue('其他助手')))
   f.rows.push({ ...f.rows[11] })
-  assert.ok((await f.issue()).error)
+  assert.ok('error' in (await f.issue()))
   f.rows.pop()
   f.rows[0].paused = true
   await f.issue()
@@ -188,7 +189,7 @@ test('Two vetoes must reach the emperor before any department executes', async (
     await f.turn('封驳，请补充')
   }
   assert.equal((await f.current()).veto, true)
-  assert.ok((await f.act('approve')).error)
+  assert.ok('error' in (await f.act('approve')))
   await f.tick()
   assert.ok(!f.sent.includes('工部'))
 })
@@ -206,7 +207,7 @@ test('Only explicit imperial approval closes a completed order', async () => {
   assert.equal((await f.current()).state, 'Review')
   await f.act('approve')
   assert.equal((await f.current()).state, 'Done')
-  assert.ok((await f.act('reject')).error)
+  assert.ok('error' in (await f.act('reject')))
 })
 
 test('Ambiguous steward replies cannot choose a department', async () => {
@@ -231,4 +232,94 @@ test('All seven handlers can receive the same order across twelve named home cha
   assert.equal(result.state, 'Review')
   assert.equal(result.todos.filter((item) => item.status === 'completed').length, 7)
   assert.equal(f.sent.length, 14)
+})
+
+test('A continued conversation survives a restart without reopening or reassigning an approved order', async () => {
+  const f = fixture()
+  await f.issue('礼部')
+  await f.turn()
+  await f.turn()
+  await f.turn()
+  await f.turn('准奏')
+  for (let i = 0; i < 4; i++) await f.turn('春风送暖')
+  await f.act('approve')
+  const approved = await f.current()
+  const ask = { op: 'follow', id: approved.id, org: '苏培盛', question: '刚才的贺词是什么？' }
+  assert.ok('error' in (await f.send({ ...ask, org: '兵部' })))
+  assert.ok('error' in (await f.send({ ...ask, org: '其他助手' })))
+  assert.ok('error' in (await f.send({ ...ask, question: '  ' })))
+  assert.ok('id' in (await f.send(ask)))
+  assert.ok('error' in (await f.send(ask)))
+  await f.tick()
+  assert.ok(f.prompt().includes('春风送暖'))
+  assert.ok(f.prompt().includes('刚才的贺词是什么？'))
+  f.restart()
+  await f.tick()
+  const first = await f.current()
+  assert.equal(first.follows[0].answer, '春风送暖')
+  await f.send({ ...ask, org: '礼部', question: '再给一个对句。' })
+  await f.turn('细雨迎新')
+  assert.ok(f.prompt().includes('刚才的贺词是什么？'))
+  const last = await f.current()
+  assert.equal(last.follows[1].answer, '细雨迎新')
+  assert.equal(last.state, 'Done')
+  assert.equal(last.updatedAt, approved.updatedAt)
+  assert.deepEqual(last.flow_log, approved.flow_log)
+  assert.deepEqual(f.sent.slice(-2), ['苏培盛', '礼部'])
+  assert.ok(!JSON.stringify(last).includes('ticket'))
+  const raw = await f.send({ op: 'exchange', id: last.id, index: 1 })
+  assert.ok('prompt' in raw && raw.prompt.includes('承办') && !raw.prompt.includes('【Bot Dynasty'))
+})
+
+test('Failed question delivery stays separate from a paused workflow and is not retried', async () => {
+  const f = fixture()
+  await f.issue()
+  await f.act('stop')
+  const t = await f.current()
+  f.lose()
+  await f.send({ op: 'follow', id: t.id, org: '苏培盛', question: '进度如何？' })
+  await f.tick()
+  f.restart()
+  await f.tick()
+  const row = await f.current()
+  assert.ok(row.follows[0].error)
+  assert.equal(row.state, 'Blocked')
+  assert.deepEqual(f.sent, ['苏培盛'])
+})
+
+test('Legacy lookup matches only the exact order, question and reply in the named home chat', async () => {
+  const legacy = {
+    id: 'BD-legacy',
+    title: '拟定一条简讯',
+    flow_log: [{ from: '礼部', to: '尚书省', remark: '本旨答复' }],
+  }
+  const msg = (role: string, text: string) => ({ role, text, kind: 'message' })
+  const entries = [
+    msg('user', 'private'),
+    msg('assistant', 'unrelated'),
+    msg('user', '【Bot Dynasty BD-legacy · 1 · nonce】指令原文\n原旨 "拟定一条简讯"'),
+    msg('assistant', '本旨答复'),
+    msg('user', 'another'),
+    msg('assistant', 'another reply'),
+  ]
+  const court = courtService(
+    {
+      get: async (key) => (key === 'dynasty.orders.v1' ? JSON.stringify([legacy]) : null),
+      set: async () => {},
+    },
+    async (args) =>
+      args[0] === 'bot'
+        ? { bot: '礼部尚书 吴襄', chats: [{ home: true, homeOf: 'owner', id: 'home' }] }
+        : { orcaSessionId: 'home', entries },
+    async () => fixture().rows,
+    () => {},
+    false,
+  )
+  const req = { op: 'exchange', id: legacy.id, index: 0 }
+  assert.deepEqual(await court.request(req), {
+    prompt: '指令原文\n原旨 "拟定一条简讯"',
+    reply: '本旨答复',
+  })
+  legacy.title = '其他任务'
+  assert.ok('error' in (await court.request(req)))
 })

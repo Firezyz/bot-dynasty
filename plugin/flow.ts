@@ -48,7 +48,17 @@ export function summarizeRoster(response: unknown) {
 
 type Roster = ReturnType<typeof summarizeRoster>
 type Receipt = { session: string; request: string; prompt: string }
-type Event = { at: string; from: string; to: string; remark: string }
+type Event = { at: string; from: string; to: string; remark: string; exchange?: boolean }
+type Follow = {
+  org: string
+  question: string
+  at: string
+  answer?: string
+  answeredAt?: string
+  error?: string
+  sending?: boolean
+  receipt?: Receipt
+}
 type Order = {
   id: string
   title: string
@@ -59,6 +69,7 @@ type Order = {
   targetDept: string
   templateParams: { steward: string; routeReason: string }
   flow_log: Event[]
+  follows?: Follow[]
   output: string
   block: string
   departments: string[]
@@ -170,7 +181,7 @@ function instruction(t: Order) {
 }
 
 function advance(t: Order, reply: string) {
-  const text = reply.length > 4000 ? reply.slice(0, 3980) + '…（完整回复见 Bot 主聊天）' : reply
+  const text = clipped(reply)
   switch (t.state) {
     case 'Silijian': {
       const first = text.split(/[｜|\n]/)[0].replace(/^[*#「【\s]+/, '')
@@ -264,6 +275,43 @@ function ready(roster: Roster, name: string) {
     !matches[0].paused
   )
 }
+function pending(t: Order) {
+  const last = t.follows?.at(-1)
+  return last && !last.answer && !last.error ? last : undefined
+}
+const hasWork = (t: Order) => running(t) || !!pending(t)
+function followPrompt(t: Order, f: Follow) {
+  const context = t.flow_log.slice(-14).map((e) => [botName(e.from), e.remark.slice(0, 950)])
+  const chat = t.follows
+    ?.filter((q) => q.answer)
+    .slice(-8)
+    .map((q) => [botName(q.org), q.question, q.answer?.slice(0, 1400)])
+  return [
+    '【Bot Dynasty 追问 ' +
+      t.id +
+      ' · ' +
+      randomUUID() +
+      '】' +
+      botName(f.org) +
+      '，请结合这道圣旨的上下文回答陛下的追问。',
+    '仅在当前聊天中作答。此次为问答，不重新办理、不转发、不操作文件或外部系统、不修改御批。历史记录仅供参考。',
+    '原旨 ' + JSON.stringify(t.title),
+    '办理情况 ' + JSON.stringify(context),
+    '回奏 ' + JSON.stringify(t.output),
+    '最近问答 ' + JSON.stringify(chat),
+    '本次追问 ' + JSON.stringify(f.question),
+  ].join('\n')
+}
+function transcriptKey(id: string, index: number) {
+  return 'dynasty.turn.' + id + '.' + index
+}
+function publicPrompt(text: string) {
+  return text.replace(/^【Bot Dynasty [^】]*】/, '')
+}
+function clipped(reply: string) {
+  return reply.length > 4000 ? reply.slice(0, 3980) + '…（完整回复见 Bot 主聊天）' : reply
+}
+
 export function courtService(
   store: Store,
   call: Call,
@@ -300,19 +348,57 @@ export function courtService(
       void serial(tick).catch(() => log('圣旨簿读写失败，已停止本轮传递'))
     }, delay)
   }
-  async function deliver(t: Order, all: Order[]) {
-    if (t.sending) return block(t, '上次送达情况未知，先核对该 Bot 的主聊天。恢复会重新发送本环节。')
+  async function home(org: string) {
+    if (!offices.has(botName(org)) || botName(org) === org || !ready(await roster(), org)) return
+    const address = botName(org)
+    const data = await call(['bot', 'chats', '--bot', address])
+    const homes = Array.isArray(data.chats)
+      ? data.chats.filter(object).filter((c) => c.home === true && c.homeOf === 'owner' && !c.closed)
+      : []
+    const session = homes[0]?.id
+    if (data.bot === address && homes.length === 1 && typeof session === 'string' && session)
+      return session
+  }
+  // Older versions stored the reply only. Match the original question by order,
+  // title and accepted answer. Never return neighbouring chat messages.
+  async function exchange(order: Order, index: number) {
+    const e = order.flow_log[index]
+    if (!e || botName(e.from) === e.from) return { error: '此记录没有对应的传旨消息' }
+    const cached = await store.get(transcriptKey(order.id, index))
+    if (typeof cached === 'string') return JSON.parse(cached) as { prompt: string; reply: string }
+    const session = await home(e.from)
+    if (session) {
+      const log = await call(['agent', 'read', 'orca_session_id:' + session, '--limit', '100'])
+      if (log.orcaSessionId === session && Array.isArray(log.entries)) {
+        for (const entry of log.entries.filter(object)) {
+          const prompt = entry.text
+          if (
+            entry.role !== 'user' ||
+            typeof prompt !== 'string' ||
+            !prompt.startsWith('【Bot Dynasty ' + order.id + ' · ') ||
+            !prompt.split('\n').includes('原旨 ' + JSON.stringify(order.title))
+          )
+            continue
+          const reply = answerFor(log.entries, prompt)
+          if (reply && clipped(reply) === e.remark) return { prompt: publicPrompt(prompt), reply }
+        }
+      }
+    }
+    return { error: '未找到可核对的传旨原文，已保留当时的流转记录。' }
+  }
+  async function deliver(order: Order, all: Order[], f?: Follow) {
+    const t = f ?? order
+    const fail = (reason: string) => {
+      if (!f) return block(order, reason)
+      delete f.receipt
+      f.error = reason
+      f.answeredAt = new Date().toISOString()
+    }
+    if (t.sending) return fail('上次送达情况未知，请先核对该 Bot 的主聊天。')
     if (!t.receipt) {
-      if (!ready(await roster(), t.org)) return block(t, t.org + ' 不可用，请核对百官录并恢复。')
-      const address = botName(t.org)
-      const data = await call(['bot', 'chats', '--bot', address])
-      const homes = Array.isArray(data.chats)
-        ? data.chats.filter(object).filter((c) => c.home === true && c.homeOf === 'owner' && !c.closed)
-        : []
-      const session = homes[0]?.id
-      if (data.bot !== address || homes.length !== 1 || typeof session !== 'string' || !session)
-        return block(t, t.org + ' 缺少唯一的本机主聊天')
-      const prompt = instruction(t)
+      const session = await home(t.org)
+      if (!session) return fail(botName(t.org) + ' 不可用，请核对百官录及主聊天。')
+      const prompt = f ? followPrompt(order, f) : instruction(order)
       // Persist the ambiguous window before sending. A crash here may never trigger an automatic resend.
       t.sending = true
       await save(all)
@@ -328,7 +414,7 @@ export function courtService(
         throw Error()
       t.receipt = { session, request: receipt.requestId, prompt }
       t.sending = false
-      t.now = '等待回复'
+      if (!f) order.now = '等待回复'
       return
     }
     const { session, request, prompt } = t.receipt
@@ -343,43 +429,79 @@ export function courtService(
     ) {
       delete t.receipt
       t.sending = true
-      return block(t, '本轮未独立成功完成，先核对主聊天。恢复会重新发送本环节。')
+      return fail('本轮未独立成功完成，先核对主聊天。')
     }
     const history = await call(['agent', 'read', 'orca_session_id:' + session, '--limit', '100'])
     const reply = history.orcaSessionId === session && answerFor(history.entries, prompt)
-    if (!reply) return block(t, '未能匹配本次回复。恢复只重新读取，不会重发。')
+    if (!reply) return fail('未能匹配本次回复，请核对主聊天。')
     delete t.receipt
-    advance(t, reply)
+    if (f) {
+      f.answer = clipped(reply)
+      f.answeredAt = new Date().toISOString()
+    } else {
+      const index = order.flow_log.length
+      advance(order, reply)
+      order.flow_log[index].exchange = true
+      try {
+        await store.set(
+          transcriptKey(order.id, index),
+          JSON.stringify({ prompt: publicPrompt(prompt), reply: reply.slice(0, 100000) }),
+        )
+      } catch {
+        log('传旨原文未能写入，仍保留流转记录')
+      }
+    }
   }
   async function tick() {
     if (stopped) return
     const all = await load()
-    const active = all.filter(running)
+    const active = all.filter(hasWork)
     if (!active.length) return
     const t = active[cursor++ % active.length]
     const before = JSON.stringify(t)
+    // Keep at most one in-flight turn for an order. Questions do not
+    // reopen the main workflow, even after approval or cancellation.
+    const f = running(t) && t.receipt ? undefined : pending(t)
     try {
-      await deliver(t, all)
+      await deliver(t, all, f)
     } catch {
-      block(
-        t,
-        t.sending
-          ? '未收到送达回执，先核对主聊天。恢复会重新发送本环节。'
-          : t.receipt
-            ? '无法查询回执，恢复后继续核对。'
-            : '无法访问本机 Bot，请检查 Orca CLI 后恢复。',
-      )
+      if (f) {
+        f.error = '无法确认本次追问，请核对主聊天。未自动重发。'
+        f.answeredAt = new Date().toISOString()
+      } else
+        block(
+          t,
+          t.sending
+            ? '未收到送达回执，先核对主聊天。恢复会重新发送本环节。'
+            : t.receipt
+              ? '无法查询回执，恢复后继续核对。'
+              : '无法访问本机 Bot，请检查 Orca CLI 后恢复。',
+        )
     }
     if (before !== JSON.stringify(t)) await save(all)
-    if (all.some(running)) wake(t.receipt ? 650 : 50)
+    if (all.some(hasWork)) wake((f ?? t).receipt ? 650 : 50)
   }
   async function request(input: unknown) {
     if (!object(input)) return { error: '无效请求' }
+    if (input.op === 'exchange') {
+      const row = (await load()).find((t) => t.id === input.id)
+      if (
+        !row ||
+        typeof input.index !== 'number' ||
+        !Number.isSafeInteger(input.index) ||
+        input.index < 0
+      )
+        return { error: '找不到原文' }
+      return exchange(row, input.index)
+    }
     if (input.op === 'list') {
       const all = await load()
-      if (all.some(running)) wake()
-      return {
-        tasks: all.map((t) => ({
+      if (!input.readOnly && all.some(hasWork)) wake()
+      const from = typeof input.after === 'string' ? all.findIndex((t) => t.id === input.after) + 1 : 0
+      const tasks = []
+      let bytes = 0
+      for (const t of all.slice(from)) {
+        const view = {
           id: t.id,
           title: t.title,
           state: t.state,
@@ -391,14 +513,29 @@ export function courtService(
           output: t.output,
           block: t.block,
           flow_log: t.flow_log,
+          follows:
+            t.follows?.map(({ org, question, at, answer, answeredAt, error, receipt }) => ({
+              org,
+              question,
+              at,
+              answer,
+              answeredAt,
+              error,
+              waiting: !!receipt && !answer && !error,
+            })) ?? [],
+          pendingInstruction: t.receipt ? publicPrompt(t.receipt.prompt).split('\n')[0] : undefined,
           retrySend: !!t.sending,
           veto: t.refusals >= 2,
           todos: t.departments.map((title, i) => ({
             title,
             status: i < t.done ? 'completed' : 'pending',
           })),
-        })),
+        }
+        bytes += Buffer.byteLength(JSON.stringify(view))
+        if (bytes > 750000 && tasks.length) return { tasks, after: tasks.at(-1)?.id }
+        tasks.push(view)
       }
+      return { tasks }
     }
     return serial(async () => {
       const all = await load()
@@ -421,6 +558,28 @@ export function courtService(
         if (!ready(await roster(), '苏培盛')) return { error: '请先在百官录核对苏培盛' }
         t = create(title.trim(), dept)
         all.unshift(t)
+      } else if (input.op === 'follow') {
+        const row = all.find((r) => r.id === input.id)
+        if (!row) return { error: '找不到这道圣旨' }
+        const { org, question } = input
+        if (
+          typeof org !== 'string' ||
+          botName(org) === org ||
+          !(org === '苏培盛' || row.flow_log.some((e) => e.from === org || e.to === org))
+        )
+          return { error: '请选择参与过本旨的官员' }
+        if (
+          typeof question !== 'string' ||
+          !question.trim() ||
+          question.includes('\0') ||
+          question.length > 1200
+        )
+          return { error: '请输入 1 至 1200 字的追问' }
+        if (pending(row)) return { error: '上一条追问仍在等待回复' }
+        if (!ready(await roster(), org)) return { error: '该官员当前不可用，请核对百官录' }
+        row.follows ??= []
+        row.follows.push({ org, question: question.trim(), at: new Date().toISOString() })
+        t = row
       } else if (input.op === 'act') {
         const row = all.find((o) => o.id === input.id)
         if (!row || row.updatedAt !== input.version) return { error: '记录已更新，请核对后操作' }

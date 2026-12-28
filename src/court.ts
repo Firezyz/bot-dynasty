@@ -9,6 +9,7 @@ export interface Event {
   from: string
   to: string
   remark: string
+  exchange?: boolean
 }
 export interface Task {
   id: string
@@ -19,6 +20,16 @@ export interface Task {
   updatedAt: string
   targetDept?: string
   flow_log?: Event[]
+  pendingInstruction?: string
+  follows?: {
+    org: string
+    question: string
+    at: string
+    answer?: string
+    answeredAt?: string
+    error?: string
+    waiting?: boolean
+  }[]
   templateParams?: { steward?: string; routeReason?: string }
   output?: string
   block?: string

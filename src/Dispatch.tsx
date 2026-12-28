@@ -1,22 +1,21 @@
 import { useEffect, useRef } from 'react'
+import { groupFlights, type Seat } from './groupActivity.ts'
 import { officials, owner } from './court.ts'
 import type { Task } from './court.ts'
 
 // Measure the same elements at both breakpoints so the courier follows the
 // actual seats. Only animate changes seen during this visit.
-export function Dispatch({ tasks, ready }: { tasks: Task[]; ready: boolean }) {
+export function Dispatch({ tasks, ready, members }: { tasks: Task[]; ready: boolean; members: Seat[] }) {
   const root = useRef<HTMLDivElement>(null)
   const previous = useRef<Map<string, string> | null>(null)
+  const lastMembers = useRef<Seat[]>([])
   useEffect(() => {
     const layer = root.current
-    if (!ready || !layer) {
-      previous.current = null
-      return
-    }
-    const current = new Map(tasks.map((t) => [t.id, owner(t)]))
+    const oldMembers = lastMembers.current
+    lastMembers.current = members
     const last = previous.current
-    previous.current = current
-    if (!last || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    previous.current = ready ? new Map(tasks.map((t) => [t.id, owner(t)])) : null
+    if (!layer || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     const center = (name: string) => {
       const index = officials.findIndex((o) => o[1] === name)
       if (index < 0 && name !== '皇上') return
@@ -51,6 +50,8 @@ export function Dispatch({ tasks, ready }: { tasks: Task[]; ready: boolean }) {
       )
       flight.onfinish = () => letter.remove()
     }
+    for (const { from, to } of groupFlights(oldMembers, members)) fly(from, to)
+    if (!ready || !last) return
     for (const task of tasks) {
       const from = last.get(task.id),
         to = owner(task)
@@ -59,6 +60,6 @@ export function Dispatch({ tasks, ready }: { tasks: Task[]; ready: boolean }) {
         fly('苏培盛', to, 1450)
       } else fly(from ?? '皇上', to)
     }
-  }, [tasks, ready])
+  }, [tasks, ready, members])
   return <div className="dispatch" ref={root} aria-hidden />
 }

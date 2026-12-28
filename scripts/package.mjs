@@ -36,6 +36,7 @@ for (const file of [
   'worker.ts',
   'officials.ts',
   'flow.ts',
+  'group.ts',
   'README.md',
   'THIRD-PARTY.txt',
   'icon.png',

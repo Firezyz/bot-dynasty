@@ -14,8 +14,10 @@ async function api(url: string, body?: object): Promise<Record<string, unknown>>
     throw new Error(String(data?.error || 'Edict 服务未就绪'))
   return data
 }
-export async function fetchTasks(): Promise<Task[]> {
-  const { tasks } = await api('live-status')
+export async function fetchTasks(includeArchived = false): Promise<Task[]> {
+  const { tasks } = await (inOrca && includeArchived
+    ? requestPanel('live-status', undefined, true)
+    : api('live-status'))
   if (!Array.isArray(tasks)) throw new Error('未能读取 Edict 任务，请检查服务地址')
   return tasks
     .filter(
@@ -24,7 +26,7 @@ export async function fetchTasks(): Promise<Task[]> {
         typeof t.id === 'string' &&
         typeof t.title === 'string' &&
         typeof t.state === 'string' &&
-        !t.archived &&
+        (includeArchived || !t.archived) &&
         !t.id.startsWith('OC-'),
     )
     .sort((a: Task, b: Task) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
